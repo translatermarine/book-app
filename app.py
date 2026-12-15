@@ -7,6 +7,7 @@ import folium
 from streamlit_folium import st_folium
 import html
 import urllib.parse
+from datetime import datetime, timezone
 
 
 AUTH_KEY = st.secrets["AUTH_KEY"]
@@ -37,11 +38,28 @@ EMPTY_CHECK = {
 class EmptyResult(Exception):
     pass
 
+DAILY_LIMIT = 400
+
+class LimitReached(Exception):
+    pass
+
+@st.cache_resource
+def usage_counter():
+    return {"date": "", "count": 0}
+
 def request_api(endpoint, params):
+    c = usage_counter()
+    today = (datetime.now(timezone.utc) + timedelta(hours=9)).date().isoformat()  # 한국 날짜
+    if c["date"] != today:
+        c["date"], c["count"] = today, 0
+    if c["count"] >= DAILY_LIMIT:
+        raise LimitReached()
+    c["count"] += 1
     params = dict(params, authKey=AUTH_KEY, format="json")
     r = requests.get(f"{BASE}/{endpoint}", params=params, timeout=30)
     r.raise_for_status()
     return r.json().get("response", {})
+
 
 @st.cache_data(ttl=600)      # 모든 응답: 10분 저장
 def fetch_short(endpoint, **params):
@@ -54,9 +72,13 @@ def fetch_long(endpoint, **params):
         raise EmptyResult()   # 비어 있으면 1시간 저장 안 함
     return res
 
+
 def call_api(endpoint, **params):
     try:
         return fetch_long(endpoint, **params)
+    except LimitReached:
+        st.error("오늘 준비된 조회 횟수를 다 썼어요. 내일 다시 이용해 주세요.")
+        return {}
     except EmptyResult:
         return fetch_short(endpoint, **params)
     except (requests.exceptions.RequestException, ValueError):
