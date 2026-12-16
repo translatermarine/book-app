@@ -43,6 +43,9 @@ DAILY_LIMIT = 400
 class LimitReached(Exception):
     pass
 
+class ApiError(Exception):
+    pass
+
 @st.cache_resource
 def usage_counter():
     return {"date": "", "count": 0}
@@ -58,7 +61,13 @@ def request_api(endpoint, params):
     params = dict(params, authKey=AUTH_KEY, format="json")
     r = requests.get(f"{BASE}/{endpoint}", params=params, timeout=30)
     r.raise_for_status()
-    return r.json().get("response", {})
+    data = r.json().get("response", {})
+    if "error" in data:
+        raise ApiError(data["error"])
+    return data
+
+class ApiError(Exception):
+    pass
 
 
 @st.cache_data(ttl=600)      # 모든 응답: 10분 저장
@@ -76,6 +85,10 @@ def fetch_long(endpoint, **params):
 def call_api(endpoint, **params):
     try:
         return fetch_long(endpoint, **params)
+    except ApiError as e:
+        st.error(f"정보나루 응답 오류: {e}")
+        return {}
+
     except LimitReached:
         st.error("오늘 준비된 조회 횟수를 다 썼어요. 내일 다시 이용해 주세요.")
         return {}
