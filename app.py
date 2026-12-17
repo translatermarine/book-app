@@ -66,8 +66,7 @@ def request_api(endpoint, params):
         raise ApiError(data["error"])
     return data
 
-class ApiError(Exception):
-    pass
+
 
 
 @st.cache_data(ttl=600)      # 모든 응답: 10분 저장
@@ -120,6 +119,10 @@ def go_home():
     st.session_state["kw"] = ""
     st.session_state.pop("jump", None)
     st.session_state.pop("jump_kw", None)
+
+def move_page(step):
+    st.session_state["page"] += step
+    st.session_state.pop("jump", None)
 
 # 누르면 그 책으로 이동하는 버튼 (함께 빌린 책, 추천도서에서 같이 사용)
 def jump_button(b, keyword, key, label=None):
@@ -194,6 +197,36 @@ with st.sidebar:
                              index=list(REGION_CODES.keys()).index("세종"), key="my_region")
     my_city = st.text_input("시·군·구 (선택)", placeholder="예: 청주, 수원, 강남구", key="my_city")
     st.caption("책 화면의 '근처 도서관' 탭에서 이 지역의 소장 도서관을 보여줘요.")
+
+# 피드백 버튼 (화면 왼쪽 아래 고정)
+def send_feedback(score, text):
+    url = st.secrets.get("FORM_URL")
+    if not url:
+        st.toast("피드백 설정이 아직 안 되어 있어요.")
+        return
+    try:
+        r = requests.post(url, data={st.secrets["ENTRY_SCORE"]: str(int(score * 2)),
+                                     st.secrets["ENTRY_TEXT"]: text}, timeout=10)
+        r.raise_for_status()
+        st.toast("소중한 의견 고마워요!", icon="✅")
+    except requests.exceptions.RequestException:
+        st.toast("전송에 실패했어요. 잠시 뒤 다시 시도해 주세요.", icon="⚠️")
+
+st.markdown("""
+<style>
+.st-key-feedback_box {position: fixed; bottom: 20px; left: 20px; z-index: 1000000; width: auto;}
+</style>
+""", unsafe_allow_html=True)
+
+with st.container(key="feedback_box"):
+    with st.popover("💬 피드백"):
+        with st.form("feedback_form", clear_on_submit=True):
+            st.caption("개인정보는 수집하지 않으며, 보내 주신 의견은 앱 개선에만 사용됩니다.")
+            score = st.select_slider("별점", options=[i / 2 for i in range(1, 11)],
+                                     value=5.0, format_func=lambda x: f"★ {x:.1f}")
+            text = st.text_area("보완할 점", placeholder="이용하면서 불편했던 점이나 추가했으면 하는 기능이 있다면 자유롭게 적어 주세요.")
+            if st.form_submit_button("보내기"):
+                send_feedback(score, text)
 
 if "q" in st.query_params:
     st.session_state["kw"] = st.query_params["q"]
@@ -331,26 +364,64 @@ if not keyword:
 
 
 if keyword:
-    p = dict(pageSize=20, sort="loan", order="desc")
+    # 검색어나 검색 방식이 바뀌면 1쪽부터
+    if st.session_state.get("page_key") != (mode, keyword):
+        st.session_state["page_key"] = (mode, keyword)
+        st.session_state["page"] = 1
+    page = st.session_state["page"]
+
+    p = dict(pageSize=20, pageNo=page, sort="loan", order="desc")
     if mode == "제목으로 찾기":
         r1 = call_api("srchBooks", title=keyword, **p)
         r2 = call_api("srchBooks", keyword=keyword, **p)
+        has_next = len(r1.get("docs", [])) == 20 or len(r2.get("docs", [])) == 20
         kw = keyword.replace(" ", "")
         merged = {}
         for d in r1.get("docs", []) + r2.get("docs", []):
             b = d.get("doc", d)
             if kw in b.get("bookname", "").replace(" ", ""):
-                merged[b["isbn13"]] = b
-        res = {"docs": [{"doc": b} for b in merged.values()]}
-    elif mode == "저자로 찾기":
-        res = call_api("srchBooks", author=keyword, **p)
+                merged[b.get("isbn13") or b.get("bookname")] = b
+        books = list(merged.values())
     else:
-        res = call_api("srchBooks", keyword=keyword, **p)
+        if mode == "저자로 찾기":
+            res = call_api("srchBooks", author=keyword, **p)
+        else:
+            res = call_api("srchBooks", keyword=keyword, **p)
+        books = [d.get("doc", d) for d in res.get("docs", [])]
+        has_next = len(books) == 20
 
-
-    books = [d["doc"] for d in res.get("docs", [])]
     books.sort(key=lambda b: (b["bookname"].split(":")[0].strip() != keyword.strip(),
                               -int(b.get("loan_count") or 0)))
+
+    # 필터 (이번 쪽 결과 안에서만 거름 → API 추가 호출 없음)
+    found = len(books)
+    if books:
+        with st.expander("필터"):
+            pubs = sorted({b.get("publisher", "") for b in books if b.get("publisher")})
+            sel_pubs = st.multiselect("출판사", pubs, placeholder="전체")
+            years = sorted({int(b["publication_year"]) for b in books
+                            if str(b.get("publication_year", "")).isdigit()})
+            yr = None
+            if len(years) >= 2:
+                yr = st.slider("출판연도", years[0], years[-1], (years[0], years[-1]))
+        if sel_pubs:
+            books = [b for b in books if b.get("publisher") in sel_pubs]
+        if yr:
+            books = [b for b in books if str(b.get("publication_year", "")).isdigit()
+                     and yr[0] <= int(b["publication_year"]) <= yr[1]]
+
+    # 이전 / 다음
+    if page > 1 or has_next:
+        c1, c2, c3 = st.columns([1, 2, 1])
+        c1.button("◀ 이전", on_click=move_page, args=(-1,), disabled=page == 1, key="prev_page")
+        c2.markdown(f"<div style='text-align:center;padding-top:8px'>{page}쪽</div>",
+                    unsafe_allow_html=True)
+        c3.button("다음 ▶", on_click=move_page, args=(1,), disabled=not has_next, key="next_page")
+
+    if found and not books:
+        st.warning("필터 조건에 맞는 책이 없어요. 필터를 바꿔 보세요.")
+        st.stop()
+
 
 
     if not books:
@@ -369,6 +440,14 @@ if keyword:
         choice = st.selectbox("자세히 볼 책을 고르세요", list(options.keys()))
         book = options[choice]
 
+    # ISBN이 비었거나 이상한 판본은 분석 대신 안내
+    isbn = str(book.get("isbn13") or "").strip()
+    if not (isbn.isdigit() and len(isbn) == 13):
+        st.subheader(book["bookname"])
+        st.write(f"{book.get('publisher', '')} ({book.get('publication_year', '')})")
+        st.info(f"이 판본은 정보나루에 ISBN이 올바르게 등록되어 있지 않아요 (현재 값: {isbn or '없음'}). "
+                "자세한 분석을 볼 수 없으니 목록에서 다른 판본을 골라 보세요.")
+        st.stop()
 
     info = call_api("usageAnalysisList", isbn13=book["isbn13"])
     hist = st.session_state.setdefault("history", [])
@@ -377,6 +456,9 @@ if keyword:
         st.session_state["history"] = hist[-10:]
 
     dtl = call_api("srchDtlList", isbn13=book["isbn13"], loaninfoYN="Y")
+    if not info and not dtl:
+        st.info("정보나루에서 이 판본의 정보를 찾지 못했어요. 목록에서 다른 판본을 골라 보세요.")
+        st.stop()
 
     # 이동해 온 책은 표지 등이 빠져 있으므로 이용 분석 데이터로 채우기
     extra = info.get("book", {})
