@@ -85,8 +85,10 @@ def call_api(endpoint, **params):
     try:
         return fetch_long(endpoint, **params)
     except ApiError as e:
-        st.error(f"정보나루 응답 오류: {e}")
+        if "ISBN" not in str(e):   # ISBN 오류는 화면에서 따로 안내하므로 숨김
+            st.error(f"정보나루 응답 오류: {e}")
         return {}
+
 
     except LimitReached:
         st.error("오늘 준비된 조회 횟수를 다 썼어요. 내일 다시 이용해 주세요.")
