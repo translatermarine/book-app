@@ -20,6 +20,71 @@ GENDER_ORDER = ["남성", "여성"]
 REGION_CODES = {"서울": 11, "부산": 21, "대구": 22, "인천": 23, "광주": 24, "대전": 25,
                 "울산": 26, "세종": 29, "경기": 31, "강원": 32, "충북": 33, "충남": 34,
                 "전북": 35, "전남": 36, "경북": 37, "경남": 38, "제주": 39}
+KDC_MAIN = {"0": "총류", "1": "철학", "2": "종교", "3": "사회과학", "4": "자연과학",
+            "5": "기술과학", "6": "예술", "7": "언어", "8": "문학", "9": "역사"}
+KDC_MID = {
+    "00": "총류", "01": "도서학·서지학", "02": "문헌정보학", "03": "백과사전",
+    "04": "강연집·수필집·연설문집", "05": "일반연속간행물", "06": "일반학회·단체·협회·기관",
+    "07": "신문·언론·저널리즘", "08": "일반전집·총서", "09": "향토자료",
+    "10": "철학", "11": "형이상학", "12": "인식론·인과론·인간학", "13": "철학의 체계",
+    "14": "경학", "15": "동양철학·사상", "16": "서양철학", "17": "논리학", "18": "심리학",
+    "19": "윤리학·도덕철학",
+    "20": "종교", "21": "비교종교", "22": "불교", "23": "기독교", "24": "도교", "25": "천도교",
+    "26": "신도", "27": "힌두교·브라만교", "28": "이슬람교", "29": "기타 제종교",
+    "30": "사회과학", "31": "통계학", "32": "경제학", "33": "사회학·사회문제", "34": "정치학",
+    "35": "행정학", "36": "법학", "37": "교육학", "38": "풍속·예절·민속학", "39": "국방·군사학",
+    "40": "자연과학", "41": "수학", "42": "물리학", "43": "화학", "44": "천문학", "45": "지학",
+    "46": "광물학", "47": "생명과학", "48": "식물학", "49": "동물학",
+    "50": "기술과학", "51": "의학", "52": "농업·농학", "53": "일반·토목·환경공학",
+    "54": "건축공학", "55": "기계공학", "56": "전기·전자공학", "57": "화학공학", "58": "제조업",
+    "59": "생활과학",
+    "60": "예술", "61": "건축물", "62": "조각·조형예술", "63": "공예·장식미술", "64": "서예",
+    "65": "회화·도화", "66": "사진예술", "67": "음악", "68": "공연예술·매체예술",
+    "69": "오락·스포츠",
+    "70": "언어", "71": "한국어", "72": "중국어", "73": "일본어·기타아시아어", "74": "영어",
+    "75": "독일어", "76": "프랑스어", "77": "스페인어·포르투갈어", "78": "이탈리아어",
+    "79": "기타어",
+    "80": "문학", "81": "한국문학", "82": "중국문학", "83": "일본·기타아시아문학",
+    "84": "영미문학", "85": "독일문학", "86": "프랑스문학", "87": "스페인·포르투갈문학",
+    "88": "이탈리아문학", "89": "기타문학",
+    "90": "역사", "91": "아시아", "92": "유럽", "93": "아프리카", "94": "북아메리카",
+    "95": "남아메리카", "96": "오세아니아", "97": "양극지방", "98": "지리", "99": "전기",
+}
+
+# 책의 분류번호 앞 3자리 (예: 813.6 → 813)
+def kdc_code(b):
+    c = str(b.get("class_no") or "").strip()
+    return c[:3] if c[:3].isdigit() and len(c) >= 3 else ""
+
+# 분류명 마지막 부분 (예: 문학 > 한국문학 > 소설 → 소설)
+def last_name(b):
+    parts = [p.strip() for p in (b.get("class_nm") or "").split(">") if p.strip()]
+    return parts[-1] if parts else "미분류"
+
+# 검색 결과용: 대분류 → 중분류 → 소분류 단계별 필터
+def kdc_filter(books, key):
+    codes = [kdc_code(b) for b in books]
+    names = {kdc_code(b): last_name(b) for b in books}
+    cnt = lambda p: sum(c.startswith(p) for c in codes)
+    c1, c2, c3 = st.columns(3)
+
+    mains = sorted({c[0] for c in codes if c})
+    m = c1.selectbox("대분류", ["전체"] + mains, key=f"{key}_m",
+                     format_func=lambda x: x if x == "전체" else f"{x}00 {KDC_MAIN[x]} ({cnt(x)}권)")
+    if m == "전체":
+        return books
+
+    mids = sorted({c[:2] for c in codes if c.startswith(m)})
+    d = c2.selectbox("중분류", ["전체"] + mids, key=f"{key}_d_{m}",
+                     format_func=lambda x: x if x == "전체" else f"{x}0 {KDC_MID.get(x, '')} ({cnt(x)}권)")
+    if d == "전체":
+        return [b for b, c in zip(books, codes) if c.startswith(m)]
+
+    smalls = sorted({c for c in codes if c.startswith(d)})
+    s = c3.selectbox("소분류", ["전체"] + smalls, key=f"{key}_s_{d}",
+                     format_func=lambda x: x if x == "전체" else f"{x} {names.get(x, '')} ({cnt(x)}권)")
+    prefix = d if s == "전체" else s
+    return [b for b, c in zip(books, codes) if c.startswith(prefix)]
 
 # 'Y', 'true', '1' 등을 '예'로 판단 (값이 없으면 None)
 def is_yes(v):
@@ -125,6 +190,9 @@ def go_home():
 def move_page(step):
     st.session_state["page"] += step
     st.session_state.pop("jump", None)
+def pick_book(isbn):
+    st.session_state["pick"] = isbn
+
 
 # 누르면 그 책으로 이동하는 버튼 (함께 빌린 책, 추천도서에서 같이 사용)
 def jump_button(b, keyword, key, label=None):
@@ -239,11 +307,80 @@ if "q" in st.query_params:
 st.button("홈으로", on_click=go_home)
 
 mode = st.radio("검색 방식", ["제목으로 찾기", "저자로 찾기", "키워드로 넓게 찾기"], horizontal=True, key="mode")
+# 검색용 분류 필터 ('필터 적용'을 눌러야 검색 결과에 반영)
+st.markdown("**분류 필터 (KDC)**")
+f1, f2, f3 = st.columns(3)
+s_main = f1.selectbox("대분류", ["전체"] + list(KDC_MAIN), key="s_main",
+                      format_func=lambda x: x if x == "전체" else f"{x}00 {KDC_MAIN[x]}")
+s_mid_opts = ["전체"] + [k for k in KDC_MID if s_main != "전체" and k.startswith(s_main)]
+s_mid = f2.selectbox("중분류", s_mid_opts, key=f"s_mid_{s_main}", disabled=s_main == "전체",
+                     format_func=lambda x: x if x == "전체" else f"{x}0 {KDC_MID[x]}")
+small_slot = f3.empty()
+small_slot.selectbox("소분류", ["전체"], key="s_small_off", disabled=True)
+
+NO_FILTER = ("전체", "전체", "전체")
+applied = st.session_state.get("applied", NO_FILTER)
+b1, b2, b3 = st.columns([1, 1, 3])
+if b1.button("필터 적용", type="primary", key="apply_filter"):
+    s_small = st.session_state.get(f"s_small_{s_mid}", "전체") if s_mid != "전체" else "전체"
+    applied = (s_main, s_mid, s_small)
+    st.session_state["applied"] = applied
+    st.session_state.pop("jump", None)
+if b2.button("필터 해제", key="clear_filter", disabled=applied == NO_FILTER):
+    applied = NO_FILTER
+    st.session_state["applied"] = applied
+    st.session_state.pop("jump", None)
+if applied != NO_FILTER:
+    a_main, a_mid, a_small = applied
+    label = KDC_MAIN[a_main]
+    if a_mid != "전체":
+        label += f" > {KDC_MID[a_mid]}"
+    if a_small != "전체":
+        label += f" > {a_small}"
+    b3.caption(f"적용 중: {label}")
 
 keyword = st.text_input("검색어를 입력하세요", placeholder="예: 데미안", key="kw")
 
 # 검색어가 없을 때 첫 화면: 대출 급상승 도서
 if not keyword:
+        # 분류 필터를 적용했으면: 그 분류의 인기 도서부터 보여 주기
+    if applied != NO_FILTER:
+        a_main, a_mid, a_small = applied
+        end = date.today() - timedelta(days=1)
+        fp = {"startDt": (end - timedelta(days=365)).isoformat(),
+              "endDt": end.isoformat(), "pageSize": 100}
+        if a_mid != "전체":
+            fp["dtl_kdc"] = a_mid
+        else:
+            fp["kdc"] = a_main
+        fres = call_api("loanItemSrch", **fp)
+        fbooks = [d.get("doc", d) for d in fres.get("docs", [])]
+
+        # 소분류 칸 채우기 (적용한 중분류와 지금 고른 중분류가 같을 때)
+        if s_mid != "전체" and s_mid == a_mid:
+            fnames = {kdc_code(b): last_name(b) for b in fbooks}
+            fopts = ["전체"] + sorted({kdc_code(b) for b in fbooks if kdc_code(b).startswith(s_mid)})
+            small_slot.selectbox("소분류", fopts, key=f"s_small_{s_mid}",
+                                 format_func=lambda x: x if x == "전체" else f"{x} {fnames.get(x, '')}")
+        if a_small != "전체":
+            fbooks = [b for b in fbooks if kdc_code(b) == a_small]
+
+        st.subheader(f"{label} 인기 도서")
+        if not fbooks:
+            st.info("이 분류의 인기 도서 정보를 불러오지 못했어요. 다른 분류를 골라 보세요.")
+        else:
+            st.caption("최근 1년 · 전체 연령 · 대출 많은 순 · 누르면 바로 볼 수 있어요 · "
+                       "검색어를 입력하면 이 분류 안에서 찾아요")
+            for i, b in enumerate(fbooks[:20]):
+                st.button(f"{i + 1}위  {b['bookname']}  · 대출 {int(b.get('loan_count') or 0):,}회",
+                          key=f"f_{a_mid}_{a_small}_{i}", on_click=open_book, args=(b,))
+            if len(fbooks) > 20:
+                with st.expander(f"21~{len(fbooks)}위 더보기"):
+                    for i, b in enumerate(fbooks[20:], start=20):
+                        st.button(f"{i + 1}위  {b['bookname']}  · 대출 {int(b.get('loan_count') or 0):,}회",
+                                  key=f"f_{a_mid}_{a_small}_{i}", on_click=open_book, args=(b,))
+        st.divider()
+
     hist = st.session_state.get("history", [])
     if hist:
         st.subheader("내가 본 책 기반 추천")
@@ -320,21 +457,51 @@ if not keyword:
     st.subheader("인기 도서")
     AGE_CODES = {"전체": None, "영유아": 0, "유아": 6, "초등": 8, "청소년": 14,
                 "20대": 20, "30대": 30, "40대": 40, "50대": 50, "60대이상": 60}
-    KDC_CODES = {"전체": None, "총류": 0, "철학": 1, "종교": 2, "사회과학": 3, "자연과학": 4,
-                "기술과학": 5, "예술": 6, "언어": 7, "문학": 8, "역사": 9}
+    
     age_sel = st.radio("나이대", list(AGE_CODES), horizontal=True, key="pop_age")
-    kdc_sel = st.radio("분야", list(KDC_CODES), horizontal=True, key="pop_kdc")
+    box = st.expander("분류 필터 (KDC)", expanded=True)
+    c1, c2, c3 = box.columns(3)
+    main = c1.selectbox("대분류", ["전체"] + list(KDC_MAIN), key="pop_main",
+                        format_func=lambda x: x if x == "전체" else f"{x}00 {KDC_MAIN[x]}")
+    mid_opts = ["전체"] + [k for k in KDC_MID if main != "전체" and k.startswith(main)]
+    mid = c2.selectbox("중분류", mid_opts, key=f"pop_mid_{main}", disabled=main == "전체",
+                       format_func=lambda x: x if x == "전체" else f"{x}0 {KDC_MID[x]}")
 
     end = date.today() - timedelta(days=1)
     params = {"startDt": (end - timedelta(days=365)).isoformat(),
-            "endDt": end.isoformat(), "pageSize": 100}
+              "endDt": end.isoformat(), "pageSize": 100}
     if AGE_CODES[age_sel] is not None:
         params["age"] = AGE_CODES[age_sel]
-    if KDC_CODES[kdc_sel] is not None:
-        params["kdc"] = KDC_CODES[kdc_sel]
+    if mid != "전체":
+        params["dtl_kdc"] = mid
+    elif main != "전체":
+        params["kdc"] = main
 
     res = call_api("loanItemSrch", **params)
     pop = [d.get("doc", d) for d in res.get("docs", [])]
+
+    # 소분류: 정보나루가 지원하지 않아서 받아 온 100권 안에서 거름
+    names = {kdc_code(b): last_name(b) for b in pop}
+    small_opts = ["전체"]
+    if mid != "전체":
+        small_opts += sorted({kdc_code(b) for b in pop if kdc_code(b).startswith(mid)})
+    small = c3.selectbox("소분류", small_opts, key=f"pop_small_{mid}", disabled=mid == "전체",
+                         format_func=lambda x: x if x == "전체" else f"{x} {names.get(x, '')}")
+    if small != "전체":
+        pop = [b for b in pop if kdc_code(b) == small]
+    if mid != "전체":
+        box.caption("소분류는 인기 상위 100권에 실제로 있는 분류만 보여요.")
+
+    if small != "전체":
+        kdc_sel = f"{KDC_MID[mid]} > {names[small]}"
+    elif mid != "전체":
+        kdc_sel = KDC_MID[mid]
+    elif main != "전체":
+        kdc_sel = KDC_MAIN[main]
+    else:
+        kdc_sel = "전체"
+
+
 
     if not pop:
         st.info("인기 도서 정보를 불러오지 못했어요.")
@@ -366,17 +533,24 @@ if not keyword:
 
 
 if keyword:
-    # 검색어나 검색 방식이 바뀌면 1쪽부터
-    if st.session_state.get("page_key") != (mode, keyword):
-        st.session_state["page_key"] = (mode, keyword)
+        # 적용된 필터 ('필터 적용'을 눌렀을 때만 바뀜)
+    a_main, a_mid, a_small = applied
+    filt = a_mid if a_mid != "전체" else (a_main if a_main != "전체" else "")
+    filter_on = bool(filt)
+
+    # 검색어·방식·적용된 필터가 바뀌면 1쪽부터
+    if st.session_state.get("page_key") != (mode, keyword, applied):
+        st.session_state["page_key"] = (mode, keyword, applied)
         st.session_state["page"] = 1
+        st.session_state.pop("pick", None)
     page = st.session_state["page"]
 
-    p = dict(pageSize=20, pageNo=page, sort="loan", order="desc")
+    size = 50 if filter_on else 20   # 분류로 거를 땐 더 많이 받아 오기
+    p = dict(pageSize=size, pageNo=page, sort="loan", order="desc")
     if mode == "제목으로 찾기":
         r1 = call_api("srchBooks", title=keyword, **p)
         r2 = call_api("srchBooks", keyword=keyword, **p)
-        has_next = len(r1.get("docs", [])) == 20 or len(r2.get("docs", [])) == 20
+        has_next = len(r1.get("docs", [])) == size or len(r2.get("docs", [])) == size
         kw = keyword.replace(" ", "")
         merged = {}
         for d in r1.get("docs", []) + r2.get("docs", []):
@@ -390,15 +564,29 @@ if keyword:
         else:
             res = call_api("srchBooks", keyword=keyword, **p)
         books = [d.get("doc", d) for d in res.get("docs", [])]
-        has_next = len(books) == 20
+        has_next = len(books) == size
 
     books.sort(key=lambda b: (b["bookname"].split(":")[0].strip() != keyword.strip(),
                               -int(b.get("loan_count") or 0)))
-
-    # 필터 (이번 쪽 결과 안에서만 거름 → API 추가 호출 없음)
     found = len(books)
+
+    # 소분류 칸 채우기 (지금 고른 중분류 기준, 이번 쪽 결과에 있는 분류만)
+    names = {kdc_code(b): last_name(b) for b in books}
+    small_opts = ["전체"]
+    if s_mid != "전체":
+        small_opts += sorted({kdc_code(b) for b in books if kdc_code(b).startswith(s_mid)})
+    small_slot.selectbox("소분류", small_opts, key=f"s_small_{s_mid}", disabled=s_mid == "전체",
+                         format_func=lambda x: x if x == "전체" else f"{x} {names.get(x, '')}")
+
+    # 적용된 분류로 거르기
+    if filt:
+        books = [b for b in books if kdc_code(b).startswith(filt)]
+    if a_small != "전체":
+        books = [b for b in books if kdc_code(b) == a_small]
+
+    # 출판사·연도 필터 (이번 쪽 결과 안에서)
     if books:
-        with st.expander("필터"):
+        with st.expander("출판사·연도 필터"):
             pubs = sorted({b.get("publisher", "") for b in books if b.get("publisher")})
             sel_pubs = st.multiselect("출판사", pubs, placeholder="전체")
             years = sorted({int(b["publication_year"]) for b in books
@@ -420,13 +608,14 @@ if keyword:
                     unsafe_allow_html=True)
         c3.button("다음 ▶", on_click=move_page, args=(1,), disabled=not has_next, key="next_page")
 
-    if found and not books:
-        st.warning("필터 조건에 맞는 책이 없어요. 필터를 바꿔 보세요.")
+    if found and not books and not st.session_state.get("jump"):
+        st.warning("이 쪽에는 적용한 분류·조건에 맞는 책이 없어요. '다음 ▶'으로 뒤쪽 결과를 보거나 필터를 바꿔 보세요.")
         st.stop()
 
 
 
-    if not books:
+    if not books and not st.session_state.get("jump"):
+
         st.warning("검색 결과가 없어요. 다른 검색어로 해보세요.")
         st.stop()
 
@@ -437,10 +626,23 @@ if keyword:
         if st.button("← 검색 결과로 돌아가기"):
             st.session_state.pop("jump")
             st.rerun()
+    elif filter_on:
+        # 필터 적용 시: 대출 많은 순, 1위 책을 바로 보여 주고 나머지는 목록으로
+        books.sort(key=lambda b: -int(b.get("loan_count") or 0))
+        pick = st.session_state.get("pick")
+        book = next((b for b in books if pick and b.get("isbn13") == pick), books[0])
+        st.markdown(f"**필터 결과 {len(books)}권** · 대출 많은 순 · 누르면 그 책을 볼 수 있어요")
+        with st.container(height=260, border=True):
+            for i, b in enumerate(books):
+                now = "▶ " if b is book else ""
+                st.button(f"{now}{i + 1}. {b['bookname']} / {b.get('publisher', '')} "
+                          f"({b.get('publication_year', '')}) · 대출 {int(b.get('loan_count') or 0):,}회",
+                          key=f"pick_{page}_{i}", on_click=pick_book, args=(b.get("isbn13"),))
     else:
         options = {f"{b['bookname']} / {b.get('publisher', '')} ({b.get('publication_year', '')}) · 대출 {int(b.get('loan_count') or 0):,}회": b for b in books}
         choice = st.selectbox("자세히 볼 책을 고르세요", list(options.keys()))
         book = options[choice]
+
 
     # ISBN이 비었거나 이상한 판본은 분석 대신 안내
     isbn = str(book.get("isbn13") or "").strip()
