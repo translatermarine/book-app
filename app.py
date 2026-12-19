@@ -123,8 +123,16 @@ def request_api(endpoint, params):
     if c["count"] >= DAILY_LIMIT:
         raise LimitReached()
     c["count"] += 1
-    params = dict(params, authKey=AUTH_KEY, format="json")
-    r = requests.get(f"{BASE}/{endpoint}", params=params, timeout=30)
+    relay = st.secrets.get("RELAY_URL")
+    if relay:
+        params = dict(params, format="json")
+        r = requests.get(f"{relay}/api/{endpoint}", params=params,
+                         headers={"X-Relay-Token": st.secrets["RELAY_TOKEN"]},
+                         timeout=40)
+    else:
+        params = dict(params, authKey=AUTH_KEY, format="json")
+        r = requests.get(f"{BASE}/{endpoint}", params=params, timeout=30)
+
     r.raise_for_status()
     data = r.json().get("response", {})
     if "error" in data:
