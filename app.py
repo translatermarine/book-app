@@ -103,7 +103,7 @@ EMPTY_CHECK = {
 class EmptyResult(Exception):
     pass
 
-DAILY_LIMIT = 400
+DAILY_LIMIT = 20000
 
 class LimitReached(Exception):
     pass
