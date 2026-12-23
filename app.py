@@ -190,10 +190,21 @@ def open_book(b):
     st.session_state["jump"] = b
     st.session_state["jump_kw"] = title
 
+def clear_filter():
+    st.session_state["s_main"] = "전체"
+    for k in list(st.session_state):
+        if k.startswith(("s_mid", "s_small")):
+            st.session_state[k] = "전체"
+    st.session_state.pop("applied", None)
+
+
 def go_home():
     st.session_state["kw"] = ""
     st.session_state.pop("jump", None)
     st.session_state.pop("jump_kw", None)
+    clear_filter()
+
+
 
 def move_page(step):
     st.session_state["page"] += step
@@ -315,7 +326,7 @@ if "q" in st.query_params:
 st.button("홈으로", on_click=go_home)
 
 mode = st.radio("검색 방식", ["제목으로 찾기", "저자로 찾기", "키워드로 넓게 찾기"], horizontal=True, key="mode")
-# 검색용 분류 필터 ('필터 적용'을 눌러야 검색 결과에 반영)
+# 검색용 분류 필터 (고르는 즉시 적용)
 st.markdown("**분류 필터 (KDC)**")
 f1, f2, f3 = st.columns(3)
 s_main = f1.selectbox("대분류", ["전체"] + list(KDC_MAIN), key="s_main",
@@ -326,18 +337,24 @@ s_mid = f2.selectbox("중분류", s_mid_opts, key=f"s_mid_{s_main}", disabled=s_
 small_slot = f3.empty()
 small_slot.selectbox("소분류", ["전체"], key="s_small_off", disabled=True)
 
+# 소분류 칸 채우기 (받아 온 책에 실제로 있는 분류만)
+def small_box(pool, mid):
+    key = f"s_small_{mid}"
+    names = {kdc_code(b): last_name(b) for b in pool}
+    opts = ["전체"] + sorted({kdc_code(b) for b in pool if kdc_code(b).startswith(mid)})
+    if st.session_state.get(key, "전체") not in opts:
+        st.session_state[key] = "전체"
+    return small_slot.selectbox("소분류", opts, key=key,
+                                format_func=lambda x: x if x == "전체" else f"{x} {names.get(x, '')}")
+
+s_small = st.session_state.get(f"s_small_{s_mid}", "전체") if s_mid != "전체" else "전체"
 NO_FILTER = ("전체", "전체", "전체")
-applied = st.session_state.get("applied", NO_FILTER)
-b1, b2, b3 = st.columns([1, 1, 3])
-if b1.button("필터 적용", type="primary", key="apply_filter"):
-    s_small = st.session_state.get(f"s_small_{s_mid}", "전체") if s_mid != "전체" else "전체"
-    applied = (s_main, s_mid, s_small)
+applied = (s_main, s_mid, s_small)
+if st.session_state.get("applied") != applied:   # 분류가 바뀌면 보던 책은 닫기
     st.session_state["applied"] = applied
     st.session_state.pop("jump", None)
-if b2.button("필터 해제", key="clear_filter", disabled=applied == NO_FILTER):
-    applied = NO_FILTER
-    st.session_state["applied"] = applied
-    st.session_state.pop("jump", None)
+    st.session_state.pop("pick", None)
+
 if applied != NO_FILTER:
     a_main, a_mid, a_small = applied
     label = KDC_MAIN[a_main]
@@ -345,7 +362,10 @@ if applied != NO_FILTER:
         label += f" > {KDC_MID[a_mid]}"
     if a_small != "전체":
         label += f" > {a_small}"
-    b3.caption(f"적용 중: {label}")
+    b1, b2 = st.columns([1, 4])
+    b1.button("필터 초기화", on_click=clear_filter, key="clear_filter")
+    b2.caption(f"적용 중: {label}")
+
 
 keyword = st.text_input("검색어를 입력하세요", placeholder="예: 데미안", key="kw")
 
@@ -364,12 +384,9 @@ if not keyword:
         fres = call_api("loanItemSrch", **fp)
         fbooks = [d.get("doc", d) for d in fres.get("docs", [])]
 
-        # 소분류 칸 채우기 (적용한 중분류와 지금 고른 중분류가 같을 때)
-        if s_mid != "전체" and s_mid == a_mid:
-            fnames = {kdc_code(b): last_name(b) for b in fbooks}
-            fopts = ["전체"] + sorted({kdc_code(b) for b in fbooks if kdc_code(b).startswith(s_mid)})
-            small_slot.selectbox("소분류", fopts, key=f"s_small_{s_mid}",
-                                 format_func=lambda x: x if x == "전체" else f"{x} {fnames.get(x, '')}")
+        if a_mid != "전체":
+            a_small = small_box(fbooks, a_mid)
+
         if a_small != "전체":
             fbooks = [b for b in fbooks if kdc_code(b) == a_small]
 
@@ -578,13 +595,9 @@ if keyword:
                               -int(b.get("loan_count") or 0)))
     found = len(books)
 
-    # 소분류 칸 채우기 (지금 고른 중분류 기준, 이번 쪽 결과에 있는 분류만)
-    names = {kdc_code(b): last_name(b) for b in books}
-    small_opts = ["전체"]
     if s_mid != "전체":
-        small_opts += sorted({kdc_code(b) for b in books if kdc_code(b).startswith(s_mid)})
-    small_slot.selectbox("소분류", small_opts, key=f"s_small_{s_mid}", disabled=s_mid == "전체",
-                         format_func=lambda x: x if x == "전체" else f"{x} {names.get(x, '')}")
+        a_small = small_box(books, s_mid)
+
 
     # 적용된 분류로 거르기
     if filt:
