@@ -8,6 +8,7 @@ from streamlit_folium import st_folium
 import html
 import urllib.parse
 from datetime import datetime, timezone
+import re
 
 
 AUTH_KEY = st.secrets["AUTH_KEY"]
@@ -184,7 +185,7 @@ def get_loan_part(dtl, key, item):
 
 # 첫 화면에서 책을 누르면: 검색창에 제목을 넣고 그 책으로 바로 이동
 def open_book(b):
-    title = b["bookname"].split(":")[0].strip()
+    title = re.split(r"[:=/(]", b["bookname"])[0].strip()
     st.session_state["kw"] = title
     st.session_state["mode"] = "제목으로 찾기"
     st.session_state["jump"] = b
